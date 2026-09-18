@@ -1,0 +1,16 @@
+edb_vectorplus-ivfplus-laion-20m-16k:
+  indexType: ivfplus
+  dataset: laion-20m-test-ip
+  datasetType: hdf5
+  metric: cos
+  lists: 16384  # ~4*sqrt(20M), scaled from laion-5m's 8192
+  rotation: true
+  maintenance_work_mem: 16GB
+  pg_parallel_workers: 32
+  top: 10
+  benchmarks:
+    "20":  { probes: 20 }
+    "40":  { probes: 40 }
+    "80":  { probes: 80 }
+    "150": { probes: 150 }
+    "300": { probes: 300 }

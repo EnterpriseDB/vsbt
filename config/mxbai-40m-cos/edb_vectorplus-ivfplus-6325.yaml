@@ -1,0 +1,23 @@
+edb_vectorplus-ivfplus-mxbai-40m-6325:
+  indexType: ivfplus
+  dataset: mxbai-40m-cos
+  datasetType: parquet
+  metric: cos  # must match the dataset metric -- this key overrides the loader's metric with no validation
+  lists: 6325  # sqrt(40M)
+  rotation: true
+  maintenance_work_mem: 8GB
+  pg_parallel_workers: 32
+  top: 10
+  # Fixed, suite-level GUCs (optional -- omit to use ivfplus defaults).
+  # iterative_scan: relaxed_order       # off | relaxed_order | strict_order
+  # max_probes: 2000
+  # hierarchy_threshold: 4
+  #
+  # Probe grid spans ~0.6%-9.5% of lists, the same band as cohere-10m (30-400 over 3162).
+  # CALIBRATE AFTER THE FIRST RUN: the index is built once, points cost query time only.
+  benchmarks:
+    "40":  { probes: 40 }
+    "80":  { probes: 80 }
+    "160": { probes: 160 }
+    "300": { probes: 300 }
+    "600": { probes: 600 }

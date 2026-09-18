@@ -190,6 +190,18 @@ DATASETS = {
         "base_dir": os.path.join(DATA_DIR, "cohere/10m"),
     },
 
+    # --- mixedbread wikipedia (mxbai-embed-large-v1) ---
+    "mxbai-40m-cos": {
+        # mixedbread-ai/wikipedia-embed-en-2023-11; first 40M rows of a seed=42 shard shuffle,
+        # 1000 held-out queries, exact cosine top-1000 GT. Built by utils/prepare_hf_dataset.py.
+        "type": "parquet",
+        "metric": "cos",
+        "dim": 1024,
+        "num": 40_000_000,
+        "s3_prefix": "s3://enterprisedb-vector-datasets/mxbai/40m",
+        "base_dir": os.path.join(DATA_DIR, "mxbai/40m"),
+    },
+
     # --- Deep1B Configuration ---
     "deep1b-test-l2": {
         "type": "deep1b-mmap",

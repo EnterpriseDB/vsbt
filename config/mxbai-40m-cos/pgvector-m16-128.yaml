@@ -1,0 +1,17 @@
+pgvector-mxbai-40m-m16-128:
+  dataset: mxbai-40m-cos
+  datasetType: parquet
+  pg_parallel_workers: 32
+  metric: cos
+  m: 16
+  efConstruction: 128
+  # 40M x 1024-dim: the HNSW graph is ~170 GB, so it will not fit maintenance_work_mem on
+  # any realistic box and pgvector takes its (much slower) on-disk build path. Expect a
+  # multi-hour build; this is the memory-constrained comparison point, not a tuning target.
+  top: 10
+  benchmarks:
+    "40":  { efSearch: 40 }
+    "80":  { efSearch: 80 }
+    "120": { efSearch: 120 }
+    "200": { efSearch: 200 }
+    "400": { efSearch: 400 }
