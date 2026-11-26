@@ -239,7 +239,7 @@ def download_http_file(url: str, path: str):
     tmp_path = path + ".tmp"
 
     try:
-        response = requests.get(url, stream=True)
+        response = requests.get(url, stream=True, timeout=(10, 60))  # stalled connection fails in 60s, caller retries
         response.raise_for_status()  # Check for 403/404 BEFORE opening file
 
         total_size = int(response.headers.get('content-length', 0))
