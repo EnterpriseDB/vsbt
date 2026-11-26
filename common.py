@@ -2,9 +2,11 @@ import argparse
 import gc
 import multiprocessing as mp
 import os
+import random
 import re
 import threading
 import time
+from datetime import datetime
 
 import numpy as np
 import psutil
@@ -163,6 +165,10 @@ WARMUP_MIN = 200
 WARMUP_MAX = 5000
 WARMUP_HARD_FLOOR = 100
 
+# pgvector column types vsbt can load (YAML `vectorType`, default "vector").
+# Whether a given index type can index them is the suite's concern.
+VECTOR_TYPES = ("vector", "halfvec")
+
 
 def psql_log_handler(diag):
     """Notice handler for psycopg connections — prints PostgreSQL NOTICEs."""
@@ -244,6 +250,34 @@ def calculate_metrics(
     return recall, qps, p50, p99
 
 
+# Set by TestSuite.parallel_bench() in the parent process, immediately
+# before mp.Pool forks its workers. multiprocessing's default start method
+# on Linux is "fork" (unmodified anywhere in this codebase) -- a forked
+# child inherits the entire parent address space via copy-on-write, so a
+# module global set here is visible to every worker at zero serialization
+# cost. This exists because every client in a parallel_bench run executes
+# an identical batch (same test/answer arrays, same benchmark params), but
+# passing that batch through Pool's per-task IPC (the previous approach)
+# re-pickles and re-transmits a full copy of it once per requested client
+# -- for datasets like laion-5m, test+answer alone is ~220MB, so at 512
+# clients that's ~110GB of redundant serialization work, done by the
+# parent's single-threaded task feeder. That serial feeder becomes the
+# real concurrency-limiting resource, independent of --query-clients.
+_PARALLEL_BATCH = None
+_PARALLEL_PROCESS_FN = None
+
+
+def _dispatch_parallel_batch(_worker_index):
+    """Task function fed to Pool.imap_unordered in place of process_batch.
+
+    Ignores its argument (imap_unordered still needs an iterable the length
+    of query_clients, but a bare int is essentially free to pickle) and
+    calls the real per-suite process_batch against the batch installed in
+    _PARALLEL_BATCH before the pool was created.
+    """
+    return _PARALLEL_PROCESS_FN(_PARALLEL_BATCH)
+
+
 class TestSuite:
     """Base class for test suites."""
 
@@ -268,6 +302,13 @@ class TestSuite:
                  warmup: str = "auto"):
         self.suite_file = suite_file
         self.config = load_suite_config(suite_file)
+        for name, cfg in self.config.items():
+            vector_type = cfg.get("vectorType", "vector")
+            if vector_type not in VECTOR_TYPES:
+                raise ValueError(
+                    f"{name}: vectorType must be one of {VECTOR_TYPES}; "
+                    f"got {vector_type!r}"
+                )
         self.url = url
         self.devices = devices
         self.chunk_size = chunk_size
@@ -506,6 +547,7 @@ class TestSuite:
         dim = ds["dim"]
         n = ds["num"]
         data = ds["train"]
+        vector_type = ds["vector_type"]
 
         is_sliceable = hasattr(data, "__getitem__") and hasattr(data, "shape")
         conn = self.create_connection()
@@ -515,6 +557,7 @@ class TestSuite:
             print(f"    • Table:           {table_name}")
             print(f"    • Rows:            {n:,}")
             print(f"    • Dimensions:      {dim}")
+            print(f"    • Vector Type:     {vector_type}")
             print(f"    • Load Threads:    {self.max_load_threads}")
             print(f"    • Chunk Size:      {self.chunk_size:,}")
             print(f"    • Overwrite:       {self.overwrite_table}")
@@ -538,7 +581,7 @@ class TestSuite:
             conn.close()
             return
 
-        conn.execute(f"CREATE TABLE {table_name} (id integer, embedding vector({dim}))")
+        conn.execute(f"CREATE TABLE {table_name} (id integer, embedding {vector_type}({dim}))")
         if pg_parallel_workers is not None:
             conn.execute(f"ALTER TABLE {table_name} SET (parallel_workers = {pg_parallel_workers})")
         conn.commit()
@@ -559,10 +602,12 @@ class TestSuite:
                 if chunk_data.dtype != np.float32:
                     chunk_data = chunk_data.astype(np.float32)
 
+                # set_types picks the dumper by declared type, so float32
+                # rows are narrowed to f16 by pgvector's halfvec dumper.
                 with t_conn.cursor().copy(
                         f"COPY {table_name} (id, embedding) FROM STDIN WITH (FORMAT BINARY)"
                 ) as copy:
-                    copy.set_types(["integer", "vector"])
+                    copy.set_types(["integer", vector_type])
                     for i, vec in enumerate(chunk_data):
                         copy.write_row((chunk_start + i, vec))
                     while t_conn.pgconn.flush() == 1:
@@ -604,7 +649,7 @@ class TestSuite:
             with conn.cursor().copy(
                     f"COPY {table_name} (id, embedding) FROM STDIN WITH (FORMAT BINARY)"
             ) as copy:
-                copy.set_types(["integer", "vector"])
+                copy.set_types(["integer", vector_type])
                 for i, vec in data:
                     copy.write_row((i, vec))
                     while conn.pgconn.flush() == 1:
@@ -887,38 +932,117 @@ class TestSuite:
         print(f"Running parallel benchmark with {query_clients} clients × {m} queries = {total_queries:,} total"
               + (f" (warmup_n={warmup_n}/worker)" if warmup_n else ""))
 
-        batches = []
-        for _ in range(query_clients):
-            batch = self.make_batch_args(
-                test, answer, top, metric, table_name, benchmark,
-                warmup_n=warmup_n,
-            )
-            batches.append(batch)
+        # Every client runs the identical batch -- build it once and install
+        # it as a fork-inherited global (see _dispatch_parallel_batch) rather
+        # than constructing and pickling `query_clients` separate copies of
+        # it through the Pool. Must be set before mp.Pool() below, since
+        # that's the moment workers actually fork.
+        global _PARALLEL_BATCH, _PARALLEL_PROCESS_FN
+        _PARALLEL_BATCH = self.make_batch_args(
+            test, answer, top, metric, table_name, benchmark,
+            warmup_n=warmup_n,
+        )
+        _PARALLEL_PROCESS_FN = self.__class__.process_batch
 
         all_results = []
         pbar = tqdm(total=total_queries, ncols=80,
                     bar_format="{desc} {n}/{total}: {percentage:3.0f}%|{bar}|")
 
-        with mp.Pool(processes=query_clients) as pool:
-            for batch_result in pool.imap_unordered(self.__class__.process_batch, batches):
-                all_results.extend(batch_result)
+        # The live progress readout below used to recompute recall/QPS/P50
+        # from scratch over the *entire* cumulative all_results list on every
+        # single worker completion (query_clients times per run): an O(N)
+        # rescan for hits, plus two O(N log N) sorts via calculate_coverage()
+        # and np.percentile(). With N growing to the full run size, a single
+        # one of these recomputes costs over a second once N reaches a few
+        # million (e.g. ~1.6s at 5.12M results -- measured directly), and
+        # query_clients of them fire over the run, so total overhead scales
+        # with query_clients * N -- effectively O(query_clients^2). On a
+        # 512-client run this added roughly 10 minutes of single-core churn
+        # *after* every backend had already finished, none of which affects
+        # the final reported metrics (calculate_metrics() below is a
+        # separate, one-time computation over the complete results).
+        #
+        # Fix: track recall/coverage/P50 incrementally instead of
+        # recomputing them from the full list every time.
+        #   - hits: a running counter, updated by O(batch_size) per batch
+        #     instead of an O(completed) rescan -- exact.
+        #   - coverage (total_time): approximated as the wall-clock span
+        #     (last end - first start) rather than the exact merged-interval
+        #     union, tracked with O(1) running min/max -- for any real
+        #     concurrent run this is only larger than true coverage during
+        #     brief gaps with zero in-flight queries, which is not the
+        #     steady state visualized in the live progress readout.
+        #   - P50: computed over a fixed-size reservoir sample of recent
+        #     latencies (reservoir sampling) rather than the full growing
+        #     list, so each computation is O(reservoir size), not O(N).
+        # None of this touches calculate_metrics() below, which still
+        # computes the final recall/QPS/P50/P99 exactly, once, over the
+        # complete results list.
+        running_hits = 0
+        running_min_start = None
+        running_max_end = None
+        RESERVOIR_SIZE = 20_000
+        reservoir: list[float] = []
+        reservoir_seen = 0
 
-                # Update progress and stats
-                completed = len(all_results)
-                pbar.n = completed
-                pbar.refresh()
+        # Explicit, unambiguous markers for exactly when real query load
+        # starts and ends -- distinct from this function's/process's own
+        # entry and exit, which can be preceded/followed by setup or
+        # teardown time unrelated to query execution. A harness collecting
+        # system-wide metrics (e.g. mpstat) across the whole process
+        # lifetime can grep these out of the captured log to restrict its
+        # analysis to the actual load window, instead of inferring it from
+        # total_queries / QPS after the fact.
+        print(f"[BENCHMARK_LOAD_START] {datetime.now().astimezone().isoformat()}", flush=True)
 
-                # Calculate current metrics
-                if completed > 0:
-                    hits = sum(r[0] for r in all_results)
-                    recall = hits / (top * completed)
-                    total_time = calculate_coverage([r[1] for r in all_results])
-                    qps = completed / total_time
-                    latencies = [(r[1][1] - r[1][0]) for r in all_results]
-                    p50 = np.percentile(latencies, 50) * 1000
+        try:
+            with mp.Pool(processes=query_clients) as pool:
+                for batch_result in pool.imap_unordered(_dispatch_parallel_batch, range(query_clients)):
+                    all_results.extend(batch_result)
 
-                    recall_color = "\033[92m" if recall >= 0.95 else "\033[91m"
-                    pbar.set_description(f"recall: {recall_color}{recall:.4f}\033[0m QPS: {qps:.2f} P50: {p50:.2f}ms")
+                    for hit, (start, end) in batch_result:
+                        running_hits += hit
+                        if running_min_start is None or start < running_min_start:
+                            running_min_start = start
+                        if running_max_end is None or end > running_max_end:
+                            running_max_end = end
+                        latency = end - start
+                        reservoir_seen += 1
+                        if len(reservoir) < RESERVOIR_SIZE:
+                            reservoir.append(latency)
+                        else:
+                            j = random.randint(0, reservoir_seen - 1)
+                            if j < RESERVOIR_SIZE:
+                                reservoir[j] = latency
+
+                    # Update progress and stats
+                    completed = len(all_results)
+                    pbar.n = completed
+                    pbar.refresh()
+
+                    # Calculate current metrics -- incremental (see above),
+                    # not a full rescan.
+                    if completed > 0:
+                        recall = running_hits / (top * completed)
+                        total_time = running_max_end - running_min_start
+                        qps = completed / total_time if total_time > 0 else 0.0
+                        p50 = (np.percentile(reservoir, 50) * 1000) if reservoir else 0.0
+
+                        recall_color = "\033[92m" if recall >= 0.95 else "\033[91m"
+                        pbar.set_description(f"recall: {recall_color}{recall:.4f}\033[0m QPS: {qps:.2f} P50: {p50:.2f}ms")
+
+                # Still inside the `with mp.Pool(...)` block: the for-loop
+                # above only completes once every worker's results are in,
+                # so this fires before pool teardown -- the true "last
+                # query done" instant, not "process about to exit."
+                print(f"[BENCHMARK_LOAD_COMPLETE] {datetime.now().astimezone().isoformat()}", flush=True)
+        finally:
+            # Don't hold the (possibly large) arrays alive in module state
+            # once the pool's done, and don't let a stale batch leak into
+            # a differently-shaped run later in the same process (a single
+            # suite invocation loops parallel_bench once per benchmark point).
+            _PARALLEL_BATCH = None
+            _PARALLEL_PROCESS_FN = None
 
         pbar.close()
         return all_results, self._get_metric_operator(metric)
@@ -1052,14 +1176,20 @@ class TestSuite:
         if self._system_report_content:
             self.results[name]["system_report"] = self._system_report_content
 
-        dataset_name = self.config[name]["dataset"]
-        table_name = dataset_name.replace("-", "_")
         config = self.config[name]
+        dataset_name = config["dataset"]
+        table_name = dataset_name.replace("-", "_")
+        # A non-default column type gets its own table so float and halfvec
+        # runs of one dataset coexist (and --skip-* flags find the right one).
+        vector_type = config.get("vectorType", "vector")
+        if vector_type != "vector":
+            table_name = f"{table_name}_{vector_type}"
         if self.debug:
             print(f"\n⚙️  Suite Configuration:")
             print(f"    • Test Name:       {name}")
             print(f"    • Table:           {table_name}")
             print(f"    • Dataset:         {dataset_name}")
+            print(f"    • Vector Type:     {vector_type}")
             print(f"    • PG Parallel Workers: {config.get('pg_parallel_workers')}")
             print(f"    • Metric:          {config.get('metric')}")
             print(f"    • Centroids Table: {self.centroids_table or 'None'}")
@@ -1110,6 +1240,7 @@ class TestSuite:
         ds = datasets.get_dataset(dataset_name)
         # Compatibility mapping
         ds["answer"] = ds.pop("neighbors")
+        ds["vector_type"] = vector_type
 
         # 2. ADD EMBEDDINGS
         if not self.skip_add_embeddings:
