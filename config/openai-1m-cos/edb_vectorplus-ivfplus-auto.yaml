@@ -1,0 +1,10 @@
+edb_vectorplus-ivfplus-auto-openai-1m-cos:
+  indexType: ivfplus
+  dataset: openai-1m-cos
+  datasetType: parquet
+  metric: cos
+  maintenance_work_mem: 4GB
+  pg_parallel_workers: 32
+  top: 10
+  benchmarks:
+    auto: {}

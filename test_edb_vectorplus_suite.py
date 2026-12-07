@@ -26,14 +26,16 @@ def demo():
 
     # --- lists resolution ---
     assert vp.resolve_lists({"lists": 2236}, {"num": 5_000_000}) == 2236
-    assert vp.resolve_lists({"lists": "auto"}, {"num": 1_000_000}) == 1000
-    assert vp.resolve_lists({"lists": "AUTO"}, {"num": 4}) == 2
+    assert vp.resolve_lists({"lists": "auto"}, {"num": 1_000_000}) is None
+    assert vp.resolve_lists({}, {"num": 4}) is None
     assert _raises(vp.resolve_lists, {"lists": 0}, {"num": 10})
     assert _raises(vp.resolve_lists, {"lists": "none"}, {"num": 10})
 
     # --- session GUCs ---
     assert vp.probe_gucs({"probes": 80})[0] == "SET ivfplus.probes = 80"
     assert "SET enable_seqscan = off" in vp.probe_gucs({"probes": 1})
+    assert vp.probe_gucs({}) == ["SET enable_seqscan = off"]
+    assert vp.probe_gucs({"probes": "auto"}) == ["SET enable_seqscan = off"]
 
     # --- DDL ---
     ddl = vp.create_index_sql(
@@ -42,6 +44,8 @@ def demo():
     assert "CREATE INDEX cohere_1m_cos_embedding_idx ON cohere_1m_cos" in ddl
     assert "USING ivfplus (embedding vector_cosine_ops)" in ddl
     assert ddl.endswith("WITH (lists = 1000)")
+    ddl = vp.create_index_sql("t", {}, {"metric": "cos", "num": 10})
+    assert "WITH" not in ddl and ddl.endswith("vector_cosine_ops)")
     ddl = vp.create_index_sql(
         "t_halfvec", {"lists": 10},
         {"metric": "ip", "num": 100, "vector_type": "halfvec"},
@@ -61,6 +65,7 @@ def demo():
     assert label == "Lists"
     assert extract({"lists": 1000}, {}) == "1000"
     assert extract({}, {"lists": 2236}) == "2236"
+    assert extract({}, {}) == "auto"
     label, extract = vp.CONFIG_COLUMNS[1]
     assert label == "Vector Type"
     assert extract({}, {}) == "vector"

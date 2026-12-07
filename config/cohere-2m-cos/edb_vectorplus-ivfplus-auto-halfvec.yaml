@@ -1,0 +1,11 @@
+edb_vectorplus-ivfplus-auto-cohere-2m-cos-halfvec:
+  indexType: ivfplus
+  vectorType: halfvec
+  dataset: cohere-2m-cos
+  datasetType: parquet
+  metric: cos
+  maintenance_work_mem: 8GB
+  pg_parallel_workers: 32
+  top: 10
+  benchmarks:
+    auto: {}
