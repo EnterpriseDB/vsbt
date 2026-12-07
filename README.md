@@ -342,7 +342,7 @@ pgvector-ivfflat-bq-rerank-openai-5m-2k:
 
 ### edb_vectorplus Configuration Example
 
-ivfplus sweeps `ivfplus.probes` over an index built with a fixed `lists`. `vectorType` is optional and defaults to `vector`; `halfvec` selects a float16 column and the matching opclass.
+ivfplus sweeps `ivfplus.probes` over an index built with a fixed `lists`. With edb_vectorplus >= 0.0.7 you can leave both out (or write `auto`): the server sizes `lists` at build time and picks `probes` per scan (~0.95 recall@10). See `config/cohere-1m-cos/edb_vectorplus-ivfplus-auto.yaml`. `vectorType` is optional and defaults to `vector`; `halfvec` selects a float16 column and the matching opclass.
 
 ```yaml
 edb_vectorplus-ivfplus-halfvec-openai-1m-1k:

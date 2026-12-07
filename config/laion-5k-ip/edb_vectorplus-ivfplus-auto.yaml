@@ -1,0 +1,10 @@
+edb_vectorplus-ivfplus-auto-laion-5k-ip:
+  indexType: ivfplus
+  dataset: laion-5k-ip
+  datasetType: parquet
+  metric: ip
+  maintenance_work_mem: 1GB
+  pg_parallel_workers: 1
+  top: 10
+  benchmarks:
+    auto: {}

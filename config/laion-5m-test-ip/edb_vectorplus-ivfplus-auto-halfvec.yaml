@@ -1,0 +1,11 @@
+edb_vectorplus-ivfplus-auto-laion-5m-test-ip-halfvec:
+  indexType: ivfplus
+  vectorType: halfvec
+  dataset: laion-5m-test-ip
+  datasetType: hdf5
+  metric: cos
+  maintenance_work_mem: 4GB
+  pg_parallel_workers: 32
+  top: 10
+  benchmarks:
+    auto: {}
