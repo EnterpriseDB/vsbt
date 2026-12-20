@@ -34,6 +34,7 @@ A comprehensive benchmarking tool for PostgreSQL vector search extensions. Compa
 | cohere-2m-cos | 2M | 768 | Cosine | Parquet |
 | cohere-3m-cos | 3M | 768 | Cosine | Parquet |
 | cohere-10m-cos | 10M | 768 | Cosine | Parquet |
+| mxbai-40m-cos | 40M | 1024 | Cosine | Parquet |
 
 Datasets are automatically downloaded on first use into `./datasets` (relative to the working directory). To use a different location — e.g. a dedicated data volume — set `DATASET_LOCAL_DIR` before running any suite. This applies to **all** dataset types (HDF5, NPY, parquet) and all suites:
 
@@ -49,6 +50,8 @@ The `openai-*-cos` and `cohere-*-cos` datasets are stored as parquet files (`shu
 - Otherwise, each expected file is downloaded one at a time over plain HTTPS from `*.s3.amazonaws.com` — slower, but no AWS CLI required.
 
 The 1M / 2M / 3M Cohere and 1M / 2M Openai variants are derived in-house as subsets of the larger 10M / 5M datasets, with ground-truth neighbors recomputed against the subset (not the parent dataset).
+
+`mxbai-40m-cos` is derived from HuggingFace [`mixedbread-ai/wikipedia-embed-en-2023-11`](https://huggingface.co/datasets/mixedbread-ai/wikipedia-embed-en-2023-11) (which ships no queries or ground truth) by `utils/prepare_hf_dataset.py`: 40M rows in seeded shard order, 1000 held-out queries, exact cosine top-1000 neighbors.
 
 ## Installation
 

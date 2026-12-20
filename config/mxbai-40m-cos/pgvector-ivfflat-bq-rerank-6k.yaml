@@ -1,0 +1,15 @@
+pgvector-ivfflat-bq-rerank-mxbai-40m-6k:
+  indexType: ivfflat_bq_rerank
+  dataset: mxbai-40m-cos
+  datasetType: parquet
+  metric: cos
+  lists: 6325  # ~sqrt(40M)
+  maintenance_work_mem: 32GB
+  pg_parallel_workers: 32
+  top: 10
+  benchmarks:
+    "40":  { probes: 40 }
+    "80":  { probes: 80 }
+    "160": { probes: 160 }
+    "300": { probes: 300 }
+    "600": { probes: 600 }

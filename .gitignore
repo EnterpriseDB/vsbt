@@ -20,6 +20,7 @@ ENV/
 *.hdf5
 *.npy
 *.h5
+datasets/
 
 # Results and reports (internal)
 results/
