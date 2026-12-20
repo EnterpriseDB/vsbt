@@ -15,7 +15,6 @@ and which opclass family is used. ivfplus has no `bit` opclass.
 """
 
 import argparse
-import math
 import time
 from typing import Optional
 
@@ -43,7 +42,7 @@ _METRIC_OPCLASS_SUFFIX = {
 # "Configuration" table; `bench_columns` are (benchmark key, header) pairs
 # prepended to the benchmark results table.
 CONFIG_COLUMNS = (
-    ("Lists", lambda c, r: str(c.get("lists", r.get("lists", "N/A")))),
+    ("Lists", lambda c, r: str(c.get("lists", r.get("lists", "auto")))),
     ("Vector Type", lambda c, r: c.get("vectorType", "vector")),
 )
 BENCH_COLUMNS = (("probes", "Probes"),)
@@ -63,11 +62,12 @@ def metric_opclass(metric: str, vector_type: str = "vector") -> str:
     return f"{vector_type}_{_METRIC_OPCLASS_SUFFIX[metric]}"
 
 
-def resolve_lists(config: dict, dataset: dict) -> int:
-    """Resolve the `lists` build parameter; `auto` means sqrt(num vectors)."""
-    lists = config["lists"]
+def resolve_lists(config: dict, dataset: dict) -> Optional[int]:
+    """Resolve the `lists` build parameter. Omitted or `auto` -> None: the
+    server (edb_vectorplus >= 0.0.7) sizes lists itself at build time."""
+    lists = config.get("lists", "auto")
     if isinstance(lists, str) and lists.strip().lower() == "auto":
-        return max(1, int(math.sqrt(dataset["num"])))
+        return None
     if not isinstance(lists, int) or lists < 1:
         raise ValueError(
             f"lists must be a positive integer or 'auto'; got {lists!r}"
@@ -76,11 +76,13 @@ def resolve_lists(config: dict, dataset: dict) -> int:
 
 
 def probe_gucs(benchmark: dict) -> list[str]:
-    """Per-benchmark session GUCs -- the swept `probes` value."""
-    return [
-        f"SET ivfplus.probes = {benchmark['probes']}",
-        "SET enable_seqscan = off",
-    ]
+    """Per-benchmark session GUCs -- the swept `probes` value. No `probes`
+    key (or `auto`) leaves ivfplus.probes unset so the server picks it."""
+    gucs = ["SET enable_seqscan = off"]
+    probes = benchmark.get("probes", "auto")
+    if str(probes).strip().lower() != "auto":
+        gucs.insert(0, f"SET ivfplus.probes = {probes}")
+    return gucs
 
 
 def create_index_sql(table_name: str, config: dict, dataset: dict) -> str:
@@ -90,14 +92,14 @@ def create_index_sql(table_name: str, config: dict, dataset: dict) -> str:
     return (
         f"CREATE INDEX {table_name}_embedding_idx ON {table_name} "
         f"USING ivfplus (embedding {opclass}) "
-        f"WITH (lists = {lists})"
-    )
+        + (f"WITH (lists = {lists})" if lists is not None else "")
+    ).rstrip()
 
 
 def print_index_config(config: dict, dataset: dict) -> None:
     """Debug banner printed before the index build."""
     print(f"\n🔧 Index Configuration (ivfplus):")
-    print(f"    • Lists:           {resolve_lists(config, dataset)}")
+    print(f"    • Lists:           {resolve_lists(config, dataset) or 'auto'}")
     print(f"    • Metric Function: "
           f"{metric_opclass(dataset['metric'], dataset.get('vector_type', 'vector'))}")
     print()
@@ -258,7 +260,7 @@ class TestSuite(common.TestSuite):
         pg_parallel_workers = config["pg_parallel_workers"]
         maintenance_work_mem = config.get("maintenance_work_mem")
 
-        self.results[suite_name]["lists"] = resolve_lists(config, dataset)
+        self.results[suite_name]["lists"] = resolve_lists(config, dataset) or "auto"
 
         if self.debug:
             print_index_config(config, dataset)
@@ -332,7 +334,7 @@ class TestSuite(common.TestSuite):
             r = results.get(name, {})
             if "recall" not in r:
                 continue
-            print(f"| {benchmark.get('probes', 'N/A'):<9} "
+            print(f"| {benchmark.get('probes', 'auto'):<9} "
                   f"| {r['recall']:.4f} "
                   f"| {r['qps']:>6.2f} "
                   f"| {r['p50_latency']:>8.2f} "

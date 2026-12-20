@@ -144,10 +144,10 @@ The same `pgvector_suite.py` entry point dispatches HNSW / IVFFlat / IVFFlat-BQ-
 
 ```bash
 # ivfplus over a float32 `vector` column (default)
-python edb_vectorplus_suite.py -s config/openai-1m-cos/edb_vectorplus_ivfplus-1k.yaml
+python edb_vectorplus_suite.py -s config/openai-1m-cos/edb_vectorplus_ivfplus-auto.yaml
 
 # ivfplus over a `halfvec` column: vectorType: halfvec
-python edb_vectorplus_suite.py -s config/openai-1m-cos/edb_vectorplus-ivfplus-halfvec-1k.yaml
+python edb_vectorplus_suite.py -s config/openai-1m-cos/edb_vectorplus-ivfplus-halfvec-auto.yaml
 ```
 
 `vectorType: halfvec` loads the dataset into a separate table, `<dataset>_halfvec`, with an `halfvec(dim)` column (rows are narrowed to float16 during the binary COPY) and builds the index with the `halfvec_<metric>_ops` opclass, so float and halfvec runs of one dataset coexist in the same database. Recall is scored against the dataset's float32 ground truth, so an exhaustive scan (`probes` = `lists`) tops out marginally below 1.0 because of float16 rounding. ivfplus has no `bit` opclass, so bit/Hamming benchmarks remain pgvector-only (`indexType: ivfflat_bq_rerank`).
@@ -342,7 +342,7 @@ pgvector-ivfflat-bq-rerank-openai-5m-2k:
 
 ### edb_vectorplus Configuration Example
 
-ivfplus sweeps `ivfplus.probes` over an index built with a fixed `lists`. `vectorType` is optional and defaults to `vector`; `halfvec` selects a float16 column and the matching opclass.
+ivfplus sweeps `ivfplus.probes` over an index built with a fixed `lists`. With edb_vectorplus >= 0.0.7 you can leave both out (or write `auto`): the server sizes `lists` at build time and picks `probes` per scan (~0.95 recall@10). See `config/cohere-1m-cos/edb_vectorplus-ivfplus-auto.yaml`. `vectorType` is optional and defaults to `vector`; `halfvec` selects a float16 column and the matching opclass.
 
 ```yaml
 edb_vectorplus-ivfplus-halfvec-openai-1m-1k:

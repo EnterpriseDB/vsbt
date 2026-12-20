@@ -161,7 +161,7 @@ class ResultsManager:
             "sampling_factor": config.get("samplingFactor", "N/A"),
             "nprob": benchmark_config.get("nprob", "N/A"),
             "epsilon": benchmark_config.get("epsilon", "N/A"),
-            "probes": benchmark_config.get("probes", "N/A"),
+            "probes": benchmark_config.get("probes", "auto" if config.get("indexType") == "ivfplus" else "N/A"),
             "residual_quantization": config.get("residual_quantization", "N/A"),
             "build_threads": results.get("build_threads", "N/A"),
             "load_time_s": results.get("load_time", "N/A"),
