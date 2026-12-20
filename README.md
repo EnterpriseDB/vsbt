@@ -144,10 +144,10 @@ The same `pgvector_suite.py` entry point dispatches HNSW / IVFFlat / IVFFlat-BQ-
 
 ```bash
 # ivfplus over a float32 `vector` column (default)
-python edb_vectorplus_suite.py -s config/openai-1m-cos/edb_vectorplus_ivfplus-1k.yaml
+python edb_vectorplus_suite.py -s config/openai-1m-cos/edb_vectorplus_ivfplus-auto.yaml
 
 # ivfplus over a `halfvec` column: vectorType: halfvec
-python edb_vectorplus_suite.py -s config/openai-1m-cos/edb_vectorplus-ivfplus-halfvec-1k.yaml
+python edb_vectorplus_suite.py -s config/openai-1m-cos/edb_vectorplus-ivfplus-halfvec-auto.yaml
 ```
 
 `vectorType: halfvec` loads the dataset into a separate table, `<dataset>_halfvec`, with an `halfvec(dim)` column (rows are narrowed to float16 during the binary COPY) and builds the index with the `halfvec_<metric>_ops` opclass, so float and halfvec runs of one dataset coexist in the same database. Recall is scored against the dataset's float32 ground truth, so an exhaustive scan (`probes` = `lists`) tops out marginally below 1.0 because of float16 rounding. ivfplus has no `bit` opclass, so bit/Hamming benchmarks remain pgvector-only (`indexType: ivfflat_bq_rerank`).
