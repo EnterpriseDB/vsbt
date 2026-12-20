@@ -203,7 +203,7 @@ DATASETS = {
         "metric": "cos",
         "dim": 1024,
         "num": 40_000_000,
-        "s3_prefix": "s3://enterprisedb-vector-datasets/mxbai/40m",
+        "s3_prefix": "s3://40mdataset/mxbai/40m",
         "base_dir": os.path.join(DATA_DIR, "mxbai/40m"),
     },
 
